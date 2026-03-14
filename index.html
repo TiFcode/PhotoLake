@@ -298,6 +298,13 @@
     }
 
     function onPointerDown(e) {
+      // In overview mode, capture tap start position
+      if (isOverview) {
+        e.preventDefault();
+        el._tapStart = { x: e.clientX, y: e.clientY, time: performance.now() };
+        return;
+      }
+
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -321,6 +328,7 @@
     }
 
     function onPointerMove(e) {
+      if (isOverview) return;
       if (!pointers.has(e.pointerId)) return;
       e.preventDefault();
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -356,6 +364,18 @@
     }
 
     function onPointerUp(e) {
+      // In overview mode, detect tap and zoom to this photo
+      if (isOverview && el._tapStart) {
+        const dx = e.clientX - el._tapStart.x;
+        const dy = e.clientY - el._tapStart.y;
+        const dt = performance.now() - el._tapStart.time;
+        el._tapStart = null;
+        if (Math.abs(dx) < 15 && Math.abs(dy) < 15 && dt < 500) {
+          zoomToPhoto(el);
+        }
+        return;
+      }
+
       pointers.delete(e.pointerId);
 
       if (pointers.size === 0) {
@@ -558,6 +578,30 @@
     isOverview = true;
     setTimeout(() => tableEl.classList.remove('overview-transition'), 500);
   });
+
+  // ── Zoom to specific photo from overview ──
+  function zoomToPhoto(el) {
+    const s = el._state;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const photoSize = 140; // half of approximate frame size
+
+    // Center viewport on this photo
+    tableX = vw / 2 - s.x - photoSize;
+    tableY = vh / 2 - s.y - photoSize;
+
+    tableEl.classList.add('overview-transition');
+    tableEl.style.transform = `translate(${tableX}px, ${tableY}px) scale(1)`;
+
+    const btn = document.getElementById('overview-btn');
+    btn.textContent = '🔍';
+    isOverview = false;
+
+    // Bring clicked photo to top
+    el.style.zIndex = zCounter++;
+
+    setTimeout(() => tableEl.classList.remove('overview-transition'), 500);
+  }
 
   // ── Initialize ──
   async function init() {
