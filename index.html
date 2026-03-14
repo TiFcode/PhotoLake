@@ -130,9 +130,17 @@
   const OFFSCREEN_MARGIN = 200; // px beyond viewport = gone
 
   let allPhotos = [];
-  let loadedIndices = new Set();
   let photoQueue = [];
+  let onScreen = new Set(); // filenames currently visible
   let zCounter = 1;
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
 
   // ── Photo inventory ──
   async function loadPhotoList() {
@@ -140,30 +148,39 @@
       const resp = await fetch('photos/manifest.json');
       allPhotos = await resp.json();
     } catch {
-      // Fallback: try numbered photos
       allPhotos = [];
       for (let i = 1; i <= 20; i++) {
         allPhotos.push(`photo_${i}.jpg`);
       }
     }
-    // Shuffle
-    for (let i = allPhotos.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [allPhotos[i], allPhotos[j]] = [allPhotos[j], allPhotos[i]];
-    }
-    photoQueue = [...allPhotos];
+    photoQueue = shuffle([...allPhotos]);
   }
 
   function getNextPhoto() {
-    if (photoQueue.length === 0) {
-      photoQueue = [...allPhotos];
-      // Reshuffle
-      for (let i = photoQueue.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [photoQueue[i], photoQueue[j]] = [photoQueue[j], photoQueue[i]];
+    // Try to find one not currently on screen
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (photoQueue.length === 0) {
+        photoQueue = shuffle([...allPhotos]);
       }
+      // Scan queue for a photo not on screen
+      for (let i = photoQueue.length - 1; i >= 0; i--) {
+        if (!onScreen.has(photoQueue[i])) {
+          const pick = photoQueue.splice(i, 1)[0];
+          onScreen.add(pick);
+          return pick;
+        }
+      }
+      // All in queue are on screen — refill and retry
+      photoQueue = shuffle([...allPhotos]);
     }
-    return photoQueue.pop();
+    // Fallback (more photos on screen than total — shouldn't happen)
+    const pick = photoQueue.pop();
+    onScreen.add(pick);
+    return pick;
+  }
+
+  function releasePhoto(filename) {
+    onScreen.delete(filename);
   }
 
   // ── Create photo element ──
@@ -353,6 +370,7 @@
       // Check if offscreen
       if (x < -OFFSCREEN_MARGIN || x > w + OFFSCREEN_MARGIN ||
           y < -OFFSCREEN_MARGIN || y > h + OFFSCREEN_MARGIN) {
+        releasePhoto(el._state.filename);
         el.remove();
         spawnNewPhoto();
         return;
