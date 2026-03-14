@@ -393,16 +393,14 @@
     const centerX = w / 2 - 130;
     const centerY = h / 2 - 150;
 
-    // Place 3 initial photos stacked with different rotations
-    const positions = [
-      { x: centerX - 30, y: centerY + 20, rot: -8 },
-      { x: centerX + 15, y: centerY - 10, rot: 5 },
-      { x: centerX - 5,  y: centerY + 5,  rot: -12 },
-    ];
-
-    for (let i = 0; i < 3 && i < allPhotos.length; i++) {
-      const p = positions[i];
-      createPhoto(getNextPhoto(), p.x, p.y, p.rot);
+    // Place 10 initial photos scattered like on a table
+    const numInitial = Math.min(10, allPhotos.length);
+    for (let i = 0; i < numInitial; i++) {
+      const margin = 40;
+      const x = margin + Math.random() * (w - 300);
+      const y = margin + Math.random() * (h - 340);
+      const rot = (Math.random() - 0.5) * 30; // ±15 degrees
+      createPhoto(getNextPhoto(), x, y, rot);
     }
 
     // Hide loading
