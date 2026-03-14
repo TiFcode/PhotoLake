@@ -108,6 +108,13 @@
 
   .hint.fade { opacity: 0; }
 
+  #table {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    will-change: transform;
+  }
+
   @media (min-width: 600px) {
     .photo-frame img {
       width: 280px;
@@ -118,8 +125,9 @@
 </head>
 <body>
 
+<div id="table"></div>
 <div id="loading-overlay">Loading photos...</div>
-<div class="hint" id="hint">Drag, pinch & rotate photos · Flick to throw</div>
+<div class="hint" id="hint">Drag, pinch & rotate photos · Flick to throw · Drag table to pan</div>
 
 <script>
 (function() {
@@ -199,7 +207,7 @@
 
     frame.appendChild(img);
     wrapper.appendChild(frame);
-    document.body.appendChild(wrapper);
+    document.getElementById('table').appendChild(wrapper);
 
     // State
     wrapper._state = {
@@ -403,6 +411,58 @@
       setTimeout(() => { photo.style.transition = ''; }, 300);
     });
   }
+
+  // ── Table panning (drag background to move all photos) ──
+  let tableX = 0, tableY = 0;
+  const tableEl = document.getElementById('table');
+
+  function updateTableTransform() {
+    tableEl.style.transform = `translate(${tableX}px, ${tableY}px)`;
+  }
+
+  (function setupTablePan() {
+    const pointers = new Map();
+    let startTableX, startTableY, startMid;
+
+    function getMid() {
+      let sx = 0, sy = 0;
+      pointers.forEach(p => { sx += p.x; sy += p.y; });
+      return { x: sx / pointers.size, y: sy / pointers.size };
+    }
+
+    document.body.addEventListener('pointerdown', (e) => {
+      // Only pan when touching the background, not a photo
+      if (e.target !== document.body && e.target !== tableEl) return;
+      e.preventDefault();
+      document.body.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      startTableX = tableX;
+      startTableY = tableY;
+      startMid = getMid();
+    });
+
+    document.body.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      e.preventDefault();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const mid = getMid();
+      tableX = startTableX + (mid.x - startMid.x);
+      tableY = startTableY + (mid.y - startMid.y);
+      updateTableTransform();
+    });
+
+    function onUp(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size > 0) {
+        startTableX = tableX;
+        startTableY = tableY;
+        startMid = getMid();
+      }
+    }
+
+    document.body.addEventListener('pointerup', onUp);
+    document.body.addEventListener('pointercancel', onUp);
+  })();
 
   // ── Initialize ──
   async function init() {
