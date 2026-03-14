@@ -540,23 +540,28 @@
     const photos = tableEl.querySelectorAll('.photo-wrapper');
     if (photos.length === 0) return;
 
+    // Get actual photo frame size from CSS
+    const sampleImg = photos[0].querySelector('img');
+    const frameW = sampleImg ? sampleImg.offsetWidth + 24 : 244; // img + padding
+    const frameH = sampleImg ? sampleImg.offsetHeight + 52 : 272; // img + top padding + bottom padding
+
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     photos.forEach(p => {
       const s = p._state;
-      const photoSize = 280; // approximate frame size with padding
-      const cx = s.x;
-      const cy = s.y;
-      minX = Math.min(minX, cx - photoSize / 2);
-      minY = Math.min(minY, cy - photoSize / 2);
-      maxX = Math.max(maxX, cx + photoSize);
-      maxY = Math.max(maxY, cy + photoSize);
+      const sc = s.scale || 1;
+      const w = frameW * sc;
+      const h = frameH * sc;
+      minX = Math.min(minX, s.x);
+      minY = Math.min(minY, s.y);
+      maxX = Math.max(maxX, s.x + w);
+      maxY = Math.max(maxY, s.y + h);
     });
 
     const contentW = maxX - minX;
     const contentH = maxY - minY;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const padding = 40;
+    const padding = 60;
 
     const scale = Math.min(
       (vw - padding * 2) / contentW,
