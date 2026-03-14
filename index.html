@@ -108,6 +108,38 @@
 
   .hint.fade { opacity: 0; }
 
+  #overview-btn {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 9000;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255,255,255,0.15);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: white;
+    font-size: 22px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+    transition: background 0.2s, transform 0.3s;
+    pointer-events: auto;
+  }
+
+  #overview-btn:active {
+    background: rgba(255,255,255,0.3);
+    transform: scale(0.9);
+  }
+
+  #table.overview-transition {
+    transition: transform 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  }
+
   #table {
     position: absolute;
     width: 100%;
@@ -126,6 +158,7 @@
 <body>
 
 <div id="table"></div>
+<button id="overview-btn" title="Overview">🔍</button>
 <div id="loading-overlay">Loading photos...</div>
 <div class="hint" id="hint">Drag, pinch & rotate photos · Flick to throw · Drag table to pan</div>
 
@@ -463,6 +496,68 @@
     document.body.addEventListener('pointerup', onUp);
     document.body.addEventListener('pointercancel', onUp);
   })();
+
+  // ── Overview mode ──
+  let isOverview = false;
+  let savedTableX = 0, savedTableY = 0, savedScale = 1;
+
+  document.getElementById('overview-btn').addEventListener('click', () => {
+    const btn = document.getElementById('overview-btn');
+
+    if (isOverview) {
+      // Restore previous view
+      tableEl.classList.add('overview-transition');
+      tableX = savedTableX;
+      tableY = savedTableY;
+      tableEl.style.transform = `translate(${tableX}px, ${tableY}px) scale(1)`;
+      btn.textContent = '🔍';
+      isOverview = false;
+      setTimeout(() => tableEl.classList.remove('overview-transition'), 500);
+      return;
+    }
+
+    // Calculate bounding box of all photos
+    const photos = tableEl.querySelectorAll('.photo-wrapper');
+    if (photos.length === 0) return;
+
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    photos.forEach(p => {
+      const s = p._state;
+      const photoSize = 280; // approximate frame size with padding
+      const cx = s.x;
+      const cy = s.y;
+      minX = Math.min(minX, cx - photoSize / 2);
+      minY = Math.min(minY, cy - photoSize / 2);
+      maxX = Math.max(maxX, cx + photoSize);
+      maxY = Math.max(maxY, cy + photoSize);
+    });
+
+    const contentW = maxX - minX;
+    const contentH = maxY - minY;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const padding = 40;
+
+    const scale = Math.min(
+      (vw - padding * 2) / contentW,
+      (vh - padding * 2) / contentH,
+      1 // don't zoom in past 1x
+    );
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const offsetX = vw / 2 - centerX * scale;
+    const offsetY = vh / 2 - centerY * scale;
+
+    savedTableX = tableX;
+    savedTableY = tableY;
+
+    tableEl.classList.add('overview-transition');
+    tableEl.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+    btn.textContent = '✕';
+    isOverview = true;
+    setTimeout(() => tableEl.classList.remove('overview-transition'), 500);
+  });
 
   // ── Initialize ──
   async function init() {
