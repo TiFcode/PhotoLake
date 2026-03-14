@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Photo Table</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    background: #3a2f28;
+    background-image: 
+      repeating-linear-gradient(
+        90deg,
+        transparent,
+        transparent 60px,
+        rgba(0,0,0,0.03) 60px,
+        rgba(0,0,0,0.03) 61px
+      ),
+      linear-gradient(180deg, #4a3f35 0%, #3a2f28 50%, #2e2420 100%);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  .photo-wrapper {
+    position: absolute;
+    cursor: grab;
+    will-change: transform;
+    transition: box-shadow 0.2s ease;
+  }
+
+  .photo-wrapper.dragging {
+    cursor: grabbing;
+    z-index: 1000 !important;
+  }
+
+  .photo-wrapper .photo-frame {
+    background: white;
+    padding: 12px 12px 40px 12px;
+    box-shadow: 
+      0 2px 8px rgba(0,0,0,0.3),
+      0 8px 24px rgba(0,0,0,0.2);
+    border-radius: 2px;
+    position: relative;
+  }
+
+  .photo-wrapper.dragging .photo-frame {
+    box-shadow: 
+      0 12px 40px rgba(0,0,0,0.5),
+      0 4px 12px rgba(0,0,0,0.3);
+  }
+
+  .photo-frame img {
+    display: block;
+    width: 220px;
+    height: 220px;
+    object-fit: cover;
+    border-radius: 1px;
+    pointer-events: none;
+  }
+
+  .photo-frame .caption {
+    position: absolute;
+    bottom: 10px;
+    left: 12px;
+    right: 12px;
+    text-align: center;
+    font-size: 11px;
+    color: #888;
+    font-style: italic;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #loading-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    color: white;
+    font-size: 18px;
+    transition: opacity 0.5s;
+  }
+
+  #loading-overlay.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .hint {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: rgba(255,255,255,0.4);
+    font-size: 13px;
+    pointer-events: none;
+    transition: opacity 2s;
+  }
+
+  .hint.fade { opacity: 0; }
+
+  @media (min-width: 600px) {
+    .photo-frame img {
+      width: 280px;
+      height: 280px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div id="loading-overlay">Loading photos...</div>
+<div class="hint" id="hint">Drag, pinch & rotate photos · Flick to throw</div>
+
+<script>
+(function() {
+  'use strict';
+
+  const PHOTO_DIR = 'photos/';
+  const THROW_THRESHOLD = 800; // px/s velocity to trigger throw
+  const OFFSCREEN_MARGIN = 200; // px beyond viewport = gone
+
+  let allPhotos = [];
+  let loadedIndices = new Set();
+  let photoQueue = [];
+  let zCounter = 1;
+
+  // ── Photo inventory ──
+  async function loadPhotoList() {
+    try {
+      const resp = await fetch('photos/manifest.json');
+      allPhotos = await resp.json();
+    } catch {
+      // Fallback: try numbered photos
+      allPhotos = [];
+      for (let i = 1; i <= 20; i++) {
+        allPhotos.push(`photo_${i}.jpg`);
+      }
+    }
+    // Shuffle
+    for (let i = allPhotos.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [allPhotos[i], allPhotos[j]] = [allPhotos[j], allPhotos[i]];
+    }
+    photoQueue = [...allPhotos];
+  }
+
+  function getNextPhoto() {
+    if (photoQueue.length === 0) {
+      photoQueue = [...allPhotos];
+      // Reshuffle
+      for (let i = photoQueue.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [photoQueue[i], photoQueue[j]] = [photoQueue[j], photoQueue[i]];
+      }
+    }
+    return photoQueue.pop();
+  }
+
+  // ── Create photo element ──
+  function createPhoto(filename, x, y, rotation) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'photo-wrapper';
+    wrapper.style.zIndex = zCounter++;
+
+    const frame = document.createElement('div');
+    frame.className = 'photo-frame';
+
+    const img = document.createElement('img');
+    img.src = PHOTO_DIR + filename;
+    img.alt = filename;
+    img.draggable = false;
+
+    frame.appendChild(img);
+    wrapper.appendChild(frame);
+    document.body.appendChild(wrapper);
+
+    // State
+    wrapper._state = {
+      x: x,
+      y: y,
+      rotation: rotation,
+      scale: 1,
+      filename: filename
+    };
+
+    updateTransform(wrapper);
+    setupGestures(wrapper);
+
+    return wrapper;
+  }
+
+  function updateTransform(el) {
+    const s = el._state;
+    el.style.transform = `translate(${s.x}px, ${s.y}px) rotate(${s.rotation}deg) scale(${s.scale})`;
+  }
+
+  // ── Multi-touch gesture handling ──
+  function setupGestures(el) {
+    const pointers = new Map();
+    let startState = null;
+    let startMidpoint = null;
+    let startDist = null;
+    let startAngle = null;
+    let lastMidpoint = null;
+    let velocityX = 0;
+    let velocityY = 0;
+    let lastTime = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let animFrame = null;
+
+    function getMidpoint(pts) {
+      let sx = 0, sy = 0;
+      pts.forEach(p => { sx += p.x; sy += p.y; });
+      return { x: sx / pts.size, y: sy / pts.size };
+    }
+
+    function getDist(pts) {
+      const arr = Array.from(pts.values());
+      if (arr.length < 2) return 0;
+      const dx = arr[1].x - arr[0].x;
+      const dy = arr[1].y - arr[0].y;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    function getAngle(pts) {
+      const arr = Array.from(pts.values());
+      if (arr.length < 2) return 0;
+      return Math.atan2(arr[1].y - arr[0].y, arr[1].x - arr[0].x) * 180 / Math.PI;
+    }
+
+    function onPointerDown(e) {
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      el.classList.add('dragging');
+      el.style.zIndex = zCounter++;
+
+      startState = { ...el._state };
+      startMidpoint = getMidpoint(pointers);
+      lastMidpoint = { ...startMidpoint };
+      lastX = startMidpoint.x;
+      lastY = startMidpoint.y;
+      lastTime = performance.now();
+      velocityX = 0;
+      velocityY = 0;
+
+      if (pointers.size >= 2) {
+        startDist = getDist(pointers);
+        startAngle = getAngle(pointers);
+      }
+    }
+
+    function onPointerMove(e) {
+      if (!pointers.has(e.pointerId)) return;
+      e.preventDefault();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      const mid = getMidpoint(pointers);
+      const now = performance.now();
+      const dt = (now - lastTime) / 1000;
+
+      if (dt > 0) {
+        const alpha = 0.3;
+        velocityX = alpha * ((mid.x - lastX) / dt) + (1 - alpha) * velocityX;
+        velocityY = alpha * ((mid.y - lastY) / dt) + (1 - alpha) * velocityY;
+      }
+
+      // Translate
+      const dx = mid.x - startMidpoint.x;
+      const dy = mid.y - startMidpoint.y;
+      el._state.x = startState.x + dx;
+      el._state.y = startState.y + dy;
+
+      // Scale + Rotate (2+ fingers)
+      if (pointers.size >= 2 && startDist > 0) {
+        const curDist = getDist(pointers);
+        const curAngle = getAngle(pointers);
+        el._state.scale = Math.max(0.3, Math.min(3, startState.scale * (curDist / startDist)));
+        el._state.rotation = startState.rotation + (curAngle - startAngle);
+      }
+
+      updateTransform(el);
+      lastX = mid.x;
+      lastY = mid.y;
+      lastTime = now;
+    }
+
+    function onPointerUp(e) {
+      pointers.delete(e.pointerId);
+
+      if (pointers.size === 0) {
+        el.classList.remove('dragging');
+
+        const speed = Math.sqrt(velocityX * velocityX + velocityY * velocityY);
+        if (speed > THROW_THRESHOLD) {
+          throwPhoto(el, velocityX, velocityY);
+        }
+      } else {
+        // Reset start state for remaining fingers
+        startState = { ...el._state };
+        startMidpoint = getMidpoint(pointers);
+        if (pointers.size >= 2) {
+          startDist = getDist(pointers);
+          startAngle = getAngle(pointers);
+        }
+      }
+    }
+
+    function onPointerCancel(e) {
+      onPointerUp(e);
+    }
+
+    el.addEventListener('pointerdown', onPointerDown);
+    el.addEventListener('pointermove', onPointerMove);
+    el.addEventListener('pointerup', onPointerUp);
+    el.addEventListener('pointercancel', onPointerCancel);
+  }
+
+  // ── Throw animation ──
+  function throwPhoto(el, vx, vy) {
+    const friction = 0.95;
+    let x = el._state.x;
+    let y = el._state.y;
+    let rotation = el._state.rotation;
+    const rotSpeed = (Math.random() - 0.5) * 8;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+
+    function animate() {
+      vx *= friction;
+      vy *= friction;
+      x += vx * 0.016;
+      y += vy * 0.016;
+      rotation += rotSpeed;
+
+      el._state.x = x;
+      el._state.y = y;
+      el._state.rotation = rotation;
+      updateTransform(el);
+
+      // Check if offscreen
+      if (x < -OFFSCREEN_MARGIN || x > w + OFFSCREEN_MARGIN ||
+          y < -OFFSCREEN_MARGIN || y > h + OFFSCREEN_MARGIN) {
+        el.remove();
+        spawnNewPhoto();
+        return;
+      }
+
+      if (Math.abs(vx) > 5 || Math.abs(vy) > 5) {
+        requestAnimationFrame(animate);
+      }
+    }
+
+    requestAnimationFrame(animate);
+  }
+
+  // ── Spawn a new photo at random position ──
+  function spawnNewPhoto() {
+    const filename = getNextPhoto();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const x = 40 + Math.random() * (w - 300);
+    const y = 40 + Math.random() * (h - 300);
+    const rot = (Math.random() - 0.5) * 30; // ±15 degrees
+
+    const photo = createPhoto(filename, x, y, rot);
+    photo.style.opacity = '0';
+    photo.style.transition = 'opacity 0.3s ease';
+    requestAnimationFrame(() => {
+      photo.style.opacity = '1';
+      setTimeout(() => { photo.style.transition = ''; }, 300);
+    });
+  }
+
+  // ── Initialize ──
+  async function init() {
+    await loadPhotoList();
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const centerX = w / 2 - 130;
+    const centerY = h / 2 - 150;
+
+    // Place 3 initial photos stacked with different rotations
+    const positions = [
+      { x: centerX - 30, y: centerY + 20, rot: -8 },
+      { x: centerX + 15, y: centerY - 10, rot: 5 },
+      { x: centerX - 5,  y: centerY + 5,  rot: -12 },
+    ];
+
+    for (let i = 0; i < 3 && i < allPhotos.length; i++) {
+      const p = positions[i];
+      createPhoto(getNextPhoto(), p.x, p.y, p.rot);
+    }
+
+    // Hide loading
+    const overlay = document.getElementById('loading-overlay');
+    overlay.classList.add('hidden');
+    setTimeout(() => overlay.remove(), 600);
+
+    // Fade hint
+    setTimeout(() => {
+      document.getElementById('hint')?.classList.add('fade');
+    }, 4000);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
