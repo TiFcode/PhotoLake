@@ -376,6 +376,8 @@
     const rot = (Math.random() - 0.5) * 30; // ±15 degrees
 
     const photo = createPhoto(filename, x, y, rot);
+    // Place at bottom of stack
+    photo.style.zIndex = 0;
     photo.style.opacity = '0';
     photo.style.transition = 'opacity 0.3s ease';
     requestAnimationFrame(() => {
